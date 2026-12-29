@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 
 from backup import environment
-from storage import atomic, safe, sha, validate, digest, fingerprint, regular
+import selection
+from storage import atomic, safe, sha, validate, digest, fingerprint
 
 TAG = "library-share-v1"
 
@@ -45,20 +46,11 @@ def combine(local, remote):
     return result, conflicts
 
 
-def files(directory):
-    def fail(error):
-        raise error
-    for folder, dirs, names in directory.walk(on_error=fail):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and not (folder / d).is_symlink()]
-        for name in names:
-            if not name.startswith(".") and regular(folder / name):
-                yield folder / name
-
-
-def collect(root, stamps):
+def collect(root, stamps, *, filtered=True):
     values, sources = {}, {}
-    for path in files(root):
-        key = str(path.relative_to(root))
+    keys = selection.files(root)
+    for key in selection.selected(root, keys) if filtered else keys:
+        path = root / key
         stamp = fingerprint(path)
         previous = stamps.get(key)
         value = previous[1] if previous and previous[0] == stamp else digest(path)
@@ -226,9 +218,17 @@ def exchange(root, work, node, env):
     outgoing.mkdir(exist_ok=True)
     stamps = prior.get("stamps", {})
     values, sources = collect(root, stamps)
-    local = observe(values, prior.get("entries", {}), node)
+    previous = prior.get("entries", {})
+    # Leaving the selection transfers ownership. It is never a file deletion.
+    if selection.enabled():
+        allowed = selection.selected(root, previous.keys() | remote.keys())
+        previous = {k: v for k, v in previous.items() if k in allowed}
+        remote = {k: v for k, v in remote.items() if k in allowed}
+    local = observe(values, previous, node)
     merged, conflicts = combine(local, remote)
     merge_ink(node, peer, work, sources, local, remote, merged, conflicts)
+    if selection.selected(root, merged) != merged.keys():
+        raise ValueError("同期中に Git の管理対象が変わりました")
     pending = apply(root, incoming, values, merged)
     for key in pending:
         merged[key] = local[key]

@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
+import selection
 import subprocess
 import tempfile
 
-from storage import move
+from storage import move, safe
 
 
 TAG = "library-backup-v1"
@@ -65,13 +67,31 @@ def staged(root, destination):
     print(f"復元しました  {target}")
 
 
+@contextmanager
+def backup_source(root):
+    if not selection.enabled():
+        yield root
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        keys = selection.selected(root, selection.files(root))
+        for key in keys:
+            dest = stage / key
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(safe(root, key), dest)
+        if selection.selected(root, keys) != keys:
+            raise ValueError("バックアップ中に Git の管理対象が変わりました")
+        yield stage
+
+
 def run(root, action, snapshot, destination):
     env = environment(root, action == "backup-init")
     if action == "backup-init":
         restic(env, "init")
     elif action == "backup":
-        restic(env, "backup", "--tag", TAG, "--skip-if-unchanged", "--group-by",
-               "host,paths,tags", ".", cwd=root)
+        with backup_source(root) as source:
+            restic(env, "backup", "--tag", TAG, "--skip-if-unchanged", "--group-by",
+                   "host,paths,tags", ".", cwd=source)
     elif action == "backup-check":
         restic(env, "check", "--read-data")
     else:

@@ -31,3 +31,30 @@ Home Manager では `homeModules.default` を読み込み、`services.library-sy
 ## 添付ファイルも同期する
 
 `services.library-sync.collections.assets` に `directory` と `repository` を指定すると、`assets-sync sync`、`assets-sync status`、`assets-sync restore` などを使えます。PC 名・復旧鍵・タイマーの設定は共通です。各フォルダは互いの外に置き、restic の保存先も分けてください。同期記録はそれぞれのフォルダの隣に作られます。
+
+## Git と同じ作業フォルダで使う
+
+既存の Git リポジトリ内の専用フォルダを指定し、別の保存先を用意します。
+Home Manager のコレクションで `gitExtensions = [ ".png" ".pdf" ".csv" ];` を指定します。
+CLI では `LIBRARY_GIT_EXTENSIONS=".png .pdf .csv"` です。空なら従来どおりフォルダ全体を扱います。
+
+対象フォルダ直下の `.gitignore` に次のように書きます。
+
+```gitignore
+*
+!*/
+!.gitignore
+!.bookmap.json
+!*.md
+!*.py
+private.csv
+```
+
+このファイルの `*` で無視された未追跡ファイルのうち、指定拡張子だけを送受信・バックアップします。
+上の例では Markdown と Python は Git 用、画像や PDF は同期用、`private.csv` はローカル専用です。
+隠しファイル、リンク、入れ子の Git リポジトリ、target・node_modules・build・dist などは除外します。
+機密ファイルは対象外の場所に置いてください。
+
+管理方法を変えるときは両 PC で同期を止め、内容を確認してから Git の変更を両方に反映します。
+`git add -f` で追跡したファイルは同期しません。Git 側への移行を相手での削除とはみなしません。
+復元と recover は空の別フォルダに行い、Git の履歴は別途取得します。

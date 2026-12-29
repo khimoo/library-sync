@@ -2,8 +2,9 @@ package:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.library-sync;
-  roots = { library = { inherit (cfg) directory repository inkMerger; }; } // cfg.collections;
+  roots = { library = { inherit (cfg) directory repository inkMerger gitExtensions; }; } // cfg.collections;
   env = root: {
+    LIBRARY_GIT_EXTENSIONS = lib.concatStringsSep " " root.gitExtensions;
     LIBRARY_ROOT = root.directory;
     LIBRARY_NODE = cfg.node;
     LIBRARY_REPOSITORY = root.repository;
@@ -11,6 +12,7 @@ let
     LIBRARY_INK_MERGER = if root.inkMerger == null then "" else root.inkMerger;
   };
   options = {
+    gitExtensions = lib.mkOption { type = lib.types.listOf (lib.types.strMatching "[.][A-Za-z0-9]+"); default = []; };
     directory = lib.mkOption { type = lib.types.strMatching "/.+"; };
     repository = lib.mkOption { type = lib.types.str; };
     inkMerger = lib.mkOption { type = lib.types.nullOr (lib.types.strMatching "/.+"); default = null; };
@@ -66,7 +68,7 @@ in {
     home.packages = [ package ] ++ lib.mapAttrsToList (name: root:
       pkgs.writeShellScriptBin "${name}-sync" ''
         ${lib.toShellVars (env root)}
-        export LIBRARY_ROOT LIBRARY_NODE LIBRARY_REPOSITORY LIBRARY_PASSWORD_FILE LIBRARY_INK_MERGER
+        export LIBRARY_GIT_EXTENSIONS LIBRARY_ROOT LIBRARY_NODE LIBRARY_REPOSITORY LIBRARY_PASSWORD_FILE LIBRARY_INK_MERGER
         exec ${lib.getExe package} "$@"
       '') cfg.collections;
     home.sessionVariables = lib.mapAttrs (_: lib.escape [ "\\" "\"" "$" "`" ]) (env cfg);

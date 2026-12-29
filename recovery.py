@@ -27,7 +27,7 @@ def recover(root, destination):
         entries = json.loads((outgoing / "manifest").read_text())
         apply(copy, outgoing, {}, entries)
         stamps = {}
-        values, _ = collect(copy, stamps)
+        values, _ = collect(copy, stamps, filtered=False)
         if values != {k: v for k, (v, _) in entries.items() if v is not None}:
             raise ValueError("復元した資料が世代の記録と一致しません")
         record = dict(node=node, seq=seq, stamps=stamps, entries=entries, published=entries)

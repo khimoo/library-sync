@@ -65,3 +65,34 @@ class TwoPCs(unittest.TestCase):
         self.assertEqual(combine(a, b), (a, ["x"]))
         with self.assertRaises(ValueError):
             apply(self.a, self.root, {}, {"../escape": ["a"*64, {}]})
+
+    def test_git_selection(self):
+        from unittest.mock import patch
+        for root in (self.a, self.b):
+            subprocess.run(["git", "init", "-q", root.parent], check=True)
+            (root / ".gitignore").write_text("*\n!*/\n!*.md\n!public.csv\nprivate.csv\n")
+        for name in ("図.png", "tracked.png", "private.csv", "public.csv", "data.csv", ".env", "note.md",
+                     "target/generated.png", "nested/図.png", "inner/private.png"):
+            file = self.a / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(name)
+        subprocess.run(["git", "init", "-q", self.a / "inner"], check=True)
+        subprocess.run(["git", "add", "-f", "tracked.png"], cwd=self.a, check=True)
+        with patch.dict(os.environ, LIBRARY_GIT_EXTENSIONS=".png .csv"):
+            self.cli(self.a)
+            self.cli(self.b)
+            self.cli(self.a, "backup")
+            self.cli(self.a, "restore", "--target", self.root / "restore")
+            self.cli(self.a, "recover", "--target", self.root / "recover")
+            for folder in (self.b, self.root / "restore", self.root / "recover" / self.a.name):
+                self.assertEqual({str(p.relative_to(folder)) for p in folder.rglob("*")
+                                  if p.is_file() and p.name != ".gitignore"},
+                                 {"図.png", "data.csv", "nested/図.png"})
+            subprocess.run(["git", "add", "-f", "図.png"], cwd=self.b, check=True)
+            (self.b / "図.png").write_text("Git")
+            (self.a / "図.png").write_text("remote")
+            self.cli(self.a)
+            self.cli(self.b)
+            self.assertEqual((self.b / "図.png").read_text(), "Git")
+            (self.b / ".gitignore").unlink()
+            self.cli(self.b, fail=True)
