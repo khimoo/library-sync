@@ -75,6 +75,9 @@ def backup_source(root):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         keys = selection.selected(root, selection.files(root))
+        if not keys:
+            yield None
+            return
         for key in keys:
             dest = stage / key
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +93,9 @@ def run(root, action, snapshot, destination):
         restic(env, "init")
     elif action == "backup":
         with backup_source(root) as source:
+            if source is None:
+                print("バックアップ対象は0件です。既存の世代を保持します。")
+                return
             restic(env, "backup", "--tag", TAG, "--skip-if-unchanged", "--group-by",
                    "host,paths,tags", ".", cwd=source)
     elif action == "backup-check":

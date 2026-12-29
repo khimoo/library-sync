@@ -79,6 +79,7 @@ class TwoPCs(unittest.TestCase):
         subprocess.run(["git", "init", "-q", self.a / "inner"], check=True)
         subprocess.run(["git", "add", "-f", "tracked.png"], cwd=self.a, check=True)
         with patch.dict(os.environ, LIBRARY_GIT_EXTENSIONS=".png .csv"):
+            self.assertIn("0件", self.cli(self.b, "backup"))
             self.cli(self.a)
             self.cli(self.b)
             self.cli(self.a, "backup")
