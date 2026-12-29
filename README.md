@@ -27,3 +27,7 @@ library-sync sync
 - `library-sync restore --target /未使用の復元先` は最新のバックアップを復元します。世代は `--snapshot ID` で選べます。`recover --target /未使用の復元先` はこの PC が最後に送信した同期用の世代から資料と同期記録を復元します。
 
 Home Manager では `homeModules.default` を読み込み、`services.library-sync` に `enable`、`directory`、`node`、`repository`、`passwordFile` を指定します。任意で `inkMerger`、5 分間隔の `autoSync`、毎日の `dailyBackup` を設定できます。
+
+## 添付ファイルも同期する
+
+`services.library-sync.collections.assets` に `directory` と `repository` を指定すると、`assets-sync sync`、`assets-sync status`、`assets-sync restore` などを使えます。PC 名・復旧鍵・タイマーの設定は共通です。各フォルダは互いの外に置き、restic の保存先も分けてください。同期記録はそれぞれのフォルダの隣に作られます。
