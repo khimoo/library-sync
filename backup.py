@@ -82,8 +82,8 @@ def backup_source(root):
             dest = stage / key
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(safe(root, key), dest)
-        if selection.selected(root, keys) != keys:
-            raise ValueError("バックアップ中に Git の管理対象が変わりました")
+        if selection.selected(root, selection.files(root)) != keys:
+            raise ValueError("バックアップ中に対象が変わりました")
         yield stage
 
 

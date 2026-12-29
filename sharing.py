@@ -46,10 +46,9 @@ def combine(local, remote):
     return result, conflicts
 
 
-def collect(root, stamps, *, filtered=True):
+def collect(root, stamps, keys):
     values, sources = {}, {}
-    keys = selection.files(root)
-    for key in selection.selected(root, keys) if filtered else keys:
+    for key in keys:
         path = root / key
         stamp = fingerprint(path)
         previous = stamps.get(key)
@@ -217,11 +216,13 @@ def exchange(root, work, node, env):
     outgoing = work / "outgoing"
     outgoing.mkdir(exist_ok=True)
     stamps = prior.get("stamps", {})
-    values, sources = collect(root, stamps)
     entries, released = prior.get("entries", {}), prior.get("released", {})
     # Leaving the selection transfers ownership. It is never a file deletion.
     # Without its clock, a path that returns would look older than the peer's stale copy.
-    allowed = selection.selected(root, entries.keys() | released.keys() | remote.keys())
+    present = set(selection.files(root))
+    candidates = present | entries.keys() | released.keys() | remote.keys()
+    allowed = selection.selected(root, candidates)
+    values, sources = collect(root, stamps, present & allowed)
     released = released | {k: clock for k, (_, clock) in entries.items() if k not in allowed}
     remote = {k: v for k, v in remote.items() if k in allowed}
     # The peer may remember more of our edits than a recovered or older state does.
@@ -233,18 +234,18 @@ def exchange(root, work, node, env):
     merge_ink(node, peer, work, sources, local, remote, merged, conflicts)
     for key, clock in list(released.items()):
         if merged.get(key) == [None, clock]:
-            # Git may have removed the file here, so neither delete nor restore it.
+            # Another tool may have removed the file here, so neither delete nor restore it.
             del merged[key]
             if remote.get(key, [None])[0] and key not in conflicts:
                 conflicts.append(key)
         elif key in merged:
             del released[key]
-    if selection.selected(root, merged) != merged.keys():
-        raise ValueError("同期中に Git の管理対象が変わりました")
+    if selection.selected(root, candidates) != allowed:
+        raise ValueError("同期中に対象が変わりました")
     pending = apply(root, incoming, values, merged)
     for key in pending:
         merged[key] = local[key]
-    after, sources = collect(root, stamps)
+    after, sources = collect(root, stamps, selection.selected(root, selection.files(root)))
     if after != {k: v for k, (v, _) in merged.items() if v is not None}:
         raise ValueError("同期中に資料が変更されました。再確認します")
     published = prior.get("published", {})

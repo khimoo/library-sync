@@ -23,7 +23,7 @@ library-sync sync
 - `library-sync sync` で送受信します。`library-sync status` で最終確認時刻と保留件数を表示します。
 - 削除は相手の PC に自動適用しません。改名は新しいパスの追加と古いパスの削除として扱います。保留されたパスは両方の内容を確認し、残す版に揃えて再同期してください。
 - 同時編集した PDF は、任意の `LIBRARY_INK_MERGER` に quaderno-sync の `merge-ink` 実行ファイルの絶対パスを設定すると、共通の同期情報がある手書きを統合できます。PC 名の辞書順で先の PC が統合します。統合できない変更は保留します。
-- `library-sync backup` は隠しファイルを含む資料フォルダ全体を別のタグで保存します。`backup-check` で検査し、`snapshots` で世代を表示します。
+- `library-sync backup` は選択規則を指定しなければ隠しファイルを含む資料フォルダ全体を別のタグで保存します。`backup-check` で検査し、`snapshots` で世代を表示します。
 - `library-sync restore --target /未使用の復元先` は最新のバックアップを復元します。世代は `--snapshot ID` で選べます。`recover --target /未使用の復元先` はこの PC が最後に送信した同期用の世代から資料と同期記録を復元します。
 
 Home Manager では `homeModules.default` を読み込み、`services.library-sync` に `enable`、`directory`、`node`、`repository`、`passwordFile` を指定します。任意で `inkMerger`、5 分間隔の `autoSync`、毎日の `dailyBackup` を設定できます。
@@ -32,28 +32,33 @@ Home Manager では `homeModules.default` を読み込み、`services.library-sy
 
 `services.library-sync.collections.assets` に `directory` と `repository` を指定すると、`assets-sync sync`、`assets-sync status`、`assets-sync restore` などを使えます。PC 名・復旧鍵・タイマーの設定は共通です。各フォルダは互いの外に置き、restic の保存先も分けてください。同期記録はそれぞれのフォルダの隣に作られます。
 
-## Git と同じ作業フォルダで使う
+## 同期するファイルを選ぶ
 
-既存の Git リポジトリ内の専用フォルダを指定し、別の保存先を用意します。
-Home Manager のコレクションで `gitExtensions = [ ".png" ".pdf" ".csv" ];` を指定します。
-CLI では `LIBRARY_GIT_EXTENSIONS=".png .pdf .csv"` です。空なら従来どおりフォルダ全体を扱います。
+各コレクションに選択規則を指定できます。両 PC で同じ規則を使ってください。
 
-対象フォルダ直下の `.gitignore` に次のように書きます。
-
-```gitignore
-*
-!*/
-!.gitignore
-!.bookmap.json
-!*.md
-!*.py
-private.csv
+```nix
+services.library-sync.collections.desks = {
+  directory = "/home/me/Desks";
+  repository = "rclone:drive:Desks";
+  include = [ "**/*.pdf" "**/*.png" "data/**" ];
+  exclude = [ "**/build/**" "**/*.tmp" ];
+  fileFilter = "/absolute/path/to/filter";
+};
 ```
 
-このファイルの `*` で無視された未追跡ファイルのうち、指定拡張子だけを送受信・バックアップします。
-上の例では Markdown と Python は Git 用、画像や PDF は同期用、`private.csv` はローカル専用です。
-隠しファイル、リンク、入れ子の Git リポジトリ、target・node_modules・build・dist などは除外します。
-機密ファイルは対象外の場所に置いてください。
+1. `include` のどれかに一致する相対パスを選びます。省略すると全件、空配列なら 0 件です。
+2. `exclude` のどれかに一致するパスを除きます。パターンは大文字と小文字を区別せず、`*` は階層をまたがず、`**` は任意の深さに一致します。
+3. 任意の `fileFilter` に候補をまとめて渡し、返されたパスだけを使います。
+
+規則を指定するとバックアップにも同期と同じ選択が適用されます。0 件の場合は既存のバックアップを保持します。復元はその世代の内容を別フォルダに取り出します。
+
+CLI では `LIBRARY_INCLUDE` と `LIBRARY_EXCLUDE` に JSON 配列、`LIBRARY_FILE_FILTER` に実行ファイルの絶対パスを指定します。旧 `gitExtensions` は廃止しました。Git と併用する場合は、拡張子の指定を `include` に移し、Git の判定を行うフィルターも同時に設定してください。
+
+### 外部フィルターの仕様
+
+作業ディレクトリは同期元です。標準入力と標準出力はともに NUL 区切りで、最後のパスにも NUL を付けます。候補には相手にだけあるパスや削除済みのパスも含まれます。ファイルの存在を前提にせず、空入力でも設定を確認してください。
+
+判定できないときは非ゼロで終了してください。正常終了で出力が空なら全件を対象外とみなします。候補にないパスや区切りの欠けた出力はエラーになります。
 
 ### 管理方法を変える
 

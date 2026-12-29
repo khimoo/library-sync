@@ -1,9 +1,11 @@
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import pymupdf
 
@@ -66,44 +68,74 @@ class TwoPCs(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply(self.a, self.root, {}, {"../escape": ["a"*64, {}]})
 
-    def test_git_selection(self):
-        from unittest.mock import patch
+    def filtering(self, include, exclude=()):
+        env = patch.dict(os.environ, LIBRARY_INCLUDE=json.dumps(include), LIBRARY_EXCLUDE=json.dumps(exclude),
+                         LIBRARY_FILE_FILTER=str(self.root / "filter"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.write_filter()
         for root in (self.a, self.b):
-            subprocess.run(["git", "init", "-q", root.parent], check=True)
-            (root / ".gitignore").write_text("*\n!*/\n!*.md\n!public.csv\nprivate.csv\n")
-        for name in ("図.png", "tracked.png", "private.csv", "public.csv", "data.csv", ".env", "note.md",
-                     "target/generated.png", "nested/図.png", "inner/private.png"):
+            self.disown(root)
+
+    def write_filter(self, ending=""):
+        script = self.root / "filter"
+        script.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+disowned = Path(".disowned").read_bytes().split(b"\\0")
+keys = sys.stdin.buffer.read().split(b"\\0")[:-1]
+sys.stdout.buffer.write(b"".join(k + b"\\0" for k in keys if k not in disowned))
+{ending}
+""")
+        script.chmod(0o700)
+
+    def disown(self, root, *names):
+        (root / ".disowned").write_bytes(b"\0".join(map(os.fsencode, names)))
+
+    def test_dynamic_selection(self):
+        self.filtering(["**/*.png", "**/*.csv"], ["**/target/**"])
+        accepted = {"図.png", "data.csv", "nested/図.png", "改\n行.png"}
+        disowned = ("owned.png", "private.csv", "inner/private.png", "秘\n密.png")
+        for name in (*accepted, *disowned, ".hidden.png", "note.md",
+                     "target/generated.png", "nested/target/generated.png"):
             file = self.a / name
-            file.parent.mkdir(exist_ok=True)
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(name)
-        subprocess.run(["git", "init", "-q", self.a / "inner"], check=True)
-        subprocess.run(["git", "add", "-f", "tracked.png"], cwd=self.a, check=True)
-        with patch.dict(os.environ, LIBRARY_GIT_EXTENSIONS=".png .csv"):
-            self.assertIn("0件", self.cli(self.b, "backup"))
-            self.cli(self.a)
-            self.cli(self.b)
-            self.cli(self.a, "backup")
-            self.cli(self.a, "restore", "--target", self.root / "restore")
-            self.cli(self.a, "recover", "--target", self.root / "recover")
-            for folder in (self.b, self.root / "restore", self.root / "recover" / self.a.name):
-                self.assertEqual({str(p.relative_to(folder)) for p in folder.rglob("*")
-                                  if p.is_file() and p.name != ".gitignore"},
-                                 {"図.png", "data.csv", "nested/図.png"})
-            subprocess.run(["git", "add", "-f", "図.png"], cwd=self.b, check=True)
-            (self.b / "図.png").write_text("Git")
-            (self.a / "図.png").write_text("remote")
-            self.cli(self.a)
-            self.cli(self.b)
-            self.assertEqual((self.b / "図.png").read_text(), "Git")
-            (self.b / ".gitignore").unlink()
-            self.cli(self.b, fail=True)
+        self.disown(self.a, *disowned)
 
-    def test_git_ownership_changes(self):
-        from unittest.mock import patch
+        self.write_filter("sys.exit(1)")
+        for action in ("sync", "backup"):
+            self.cli(self.b, action, fail=True)
+        self.write_filter()
+        self.assertIn("0件", self.cli(self.b, "backup"))
+        self.cli(self.a)
+        self.cli(self.b)
+        self.cli(self.a, "backup")
+        self.cli(self.a, "restore", "--target", self.root / "restore")
+        self.cli(self.a, "recover", "--target", self.root / "recover")
+        for folder in (self.b, self.root / "restore", self.root / "recover" / self.a.name):
+            self.assertEqual({str(p.relative_to(folder)) for p in folder.rglob("*")
+                              if p.is_file() and p.name != ".disowned"}, accepted)
 
-        def git(root, *args):
-            subprocess.run(["git", *args], cwd=root, check=True, stdout=subprocess.DEVNULL)
+        self.disown(self.b, "図.png")
+        (self.b / "図.png").write_text("local")
+        for name in ("図.png", "data.csv"):
+            (self.a / name).write_text("remote")
+        self.cli(self.a)
+        (self.b / "note.md").write_text("not a candidate")
+        for ending in ("sys.exit(1)", *(f"sys.stdout.buffer.write({name!r})"
+                                        for name in (b"note.md\0", b"absent.png\0"))):
+            with self.subTest(ending=ending):
+                self.write_filter(ending)
+                for action in ("sync", "backup"):
+                    self.cli(self.b, action, fail=True)
+                self.assertEqual((self.b / "data.csv").read_text(), "data.csv")
+        self.write_filter()
+        self.cli(self.b)
+        self.assertEqual((self.b / "data.csv").read_text(), "remote")
+        self.assertEqual((self.b / "図.png").read_text(), "local")
 
+    def test_ownership_changes(self):
         def write(root, text, *names):
             for name in names:
                 (root / f"{name}.png").write_text(text)
@@ -111,35 +143,30 @@ class TwoPCs(unittest.TestCase):
         def read(root):
             return {p.stem: p.read_text() for p in root.glob("*.png")}
 
-        for root in (self.a, self.b):
-            git(root, "init", "-q", root.parent)
-            (root / ".gitignore").write_text("*\n")
+        self.filtering(["**/*.png"])
         names = ("edited", "both", "removed", "handed", "local")
-        with patch.dict(os.environ, LIBRARY_GIT_EXTENSIONS=".png"):
-            for text in ("v1", "v2"):
-                write(self.b, text, *names)
-                self.cli(self.b)
-            self.cli(self.a)
-
-            git(self.b, "add", "-f", *(f"{n}.png" for n in names if n != "local"))
-            git(self.a, "add", "-f", "handed.png")
-            (self.b / ".gitignore").write_text("*\nlocal.png\n")
-            write(self.b, "b", "edited", "both", "local")
-            write(self.a, "a", "both", "handed", "local")
+        for text in ("v1", "v2"):
+            write(self.b, text, *names)
             self.cli(self.b)
-            self.cli(self.a)
-            self.cli(self.b)
-            outside = dict(edited="b", both="b", removed="v2", handed="v2", local="b")
-            self.assertEqual(read(self.b), outside)
+        self.cli(self.a)
 
-            git(self.a, "rm", "-qf", "--cached", "handed.png")
-            git(self.b, "rm", "-qf", "--cached", "edited.png", "both.png")
-            git(self.b, "rm", "-qf", "removed.png", "handed.png")
-            (self.b / ".gitignore").write_text("*\n")
-            self.cli(self.a)
-            held = self.cli(self.b, fail=True)
-            self.assertEqual({n for n in names if n in held}, {"both", "removed", "local"})
-            self.assertEqual(read(self.b), dict(edited="b", both="b", handed="a", local="b"))
-            held = self.cli(self.a, fail=True)
-            self.assertEqual({n for n in names if n in held}, {"both", "local"})
-            self.assertEqual(read(self.a), dict(edited="b", both="a", removed="v2", handed="a", local="a"))
+        self.disown(self.b, *(f"{n}.png" for n in names))
+        self.disown(self.a, "handed.png")
+        write(self.b, "b", "edited", "both", "local")
+        write(self.a, "a", "both", "handed", "local")
+        self.cli(self.b)
+        self.cli(self.a)
+        self.cli(self.b)
+        self.assertEqual(read(self.b), dict(edited="b", both="b", removed="v2", handed="v2", local="b"))
+
+        for root in (self.a, self.b):
+            self.disown(root)
+        for name in ("removed", "handed"):
+            (self.b / f"{name}.png").unlink()
+        self.cli(self.a)
+        held = self.cli(self.b, fail=True)
+        self.assertEqual({n for n in names if n in held}, {"both", "removed", "local"})
+        self.assertEqual(read(self.b), dict(edited="b", both="b", handed="a", local="b"))
+        held = self.cli(self.a, fail=True)
+        self.assertEqual({n for n in names if n in held}, {"both", "local"})
+        self.assertEqual(read(self.a), dict(edited="b", both="a", removed="v2", handed="a", local="a"))

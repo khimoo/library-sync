@@ -10,14 +10,14 @@
         fileset = pkgs.lib.fileset.unions [ ./backup.py ./cli.py ./recovery.py ./sharing.py ./storage.py ./selection.py ];
       };
       package = pkgs.writeShellScriptBin "library-sync" ''
-        export PATH=${pkgs.lib.makeBinPath [ pkgs.gitMinimal pkgs.restic pkgs.rclone ]}:"$PATH"
+        export PATH=${pkgs.lib.makeBinPath [ pkgs.restic pkgs.rclone ]}:"$PATH"
         exec ${python}/bin/python3 -B ${src}/cli.py "$@"
       '';
     in {
       packages.${system}.default = package;
       homeModules.default = import ./home.nix package;
       checks.${system}.sync = pkgs.runCommand "library-sync-tests" {
-        nativeBuildInputs = [ pkgs.gitMinimal pkgs.restic ];
+        nativeBuildInputs = [ pkgs.restic ];
       } ''
         export HOME=$TMPDIR
         cp ${src}/*.py .
