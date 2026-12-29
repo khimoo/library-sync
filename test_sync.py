@@ -93,10 +93,10 @@ sys.stdout.buffer.write(b"".join(k + b"\\0" for k in keys if k not in disowned))
         (root / ".disowned").write_bytes(b"\0".join(map(os.fsencode, names)))
 
     def test_dynamic_selection(self):
-        self.filtering(["**/*.png", "**/*.csv"], ["**/target/**"])
+        self.filtering(["**/*.png", "**/*.csv"], ["**/target/**", "**/private.csv"])
         accepted = {"図.png", "data.csv", "nested/図.png", "改\n行.png"}
-        disowned = ("owned.png", "private.csv", "inner/private.png", "秘\n密.png")
-        for name in (*accepted, *disowned, ".hidden.png", "note.md",
+        disowned = ("owned.png", "inner/private.png", "秘\n密.png")
+        for name in (*accepted, *disowned, ".hidden.png", "note.md", "private.csv",
                      "target/generated.png", "nested/target/generated.png"):
             file = self.a / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +124,7 @@ sys.stdout.buffer.write(b"".join(k + b"\\0" for k in keys if k not in disowned))
         self.cli(self.a)
         (self.b / "note.md").write_text("not a candidate")
         for ending in ("sys.exit(1)", *(f"sys.stdout.buffer.write({name!r})"
-                                        for name in (b"note.md\0", b"absent.png\0"))):
+                                        for name in (b"note.md\0", b"absent.png\0", b"data.csv"))):
             with self.subTest(ending=ending):
                 self.write_filter(ending)
                 for action in ("sync", "backup"):
