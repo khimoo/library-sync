@@ -218,15 +218,27 @@ def exchange(root, work, node, env):
     outgoing.mkdir(exist_ok=True)
     stamps = prior.get("stamps", {})
     values, sources = collect(root, stamps)
-    previous = prior.get("entries", {})
+    entries, released = prior.get("entries", {}), prior.get("released", {})
     # Leaving the selection transfers ownership. It is never a file deletion.
-    if selection.enabled():
-        allowed = selection.selected(root, previous.keys() | remote.keys())
-        previous = {k: v for k, v in previous.items() if k in allowed}
-        remote = {k: v for k, v in remote.items() if k in allowed}
+    # Without its clock, a path that returns would look older than the peer's stale copy.
+    allowed = selection.selected(root, entries.keys() | released.keys() | remote.keys())
+    released = released | {k: clock for k, (_, clock) in entries.items() if k not in allowed}
+    remote = {k: v for k, v in remote.items() if k in allowed}
+    # The peer may remember more of our edits than a recovered or older state does.
+    previous = {k: [None, {node: clock.get(node, 0)}] for k, (_, clock) in remote.items() if k in values}
+    previous |= {k: [None, clock] for k, clock in released.items() if k in allowed}
+    previous |= {k: v for k, v in entries.items() if k in allowed}
     local = observe(values, previous, node)
     merged, conflicts = combine(local, remote)
     merge_ink(node, peer, work, sources, local, remote, merged, conflicts)
+    for key, clock in list(released.items()):
+        if merged.get(key) == [None, clock]:
+            # Git may have removed the file here, so neither delete nor restore it.
+            del merged[key]
+            if remote.get(key, [None])[0] and key not in conflicts:
+                conflicts.append(key)
+        elif key in merged:
+            del released[key]
     if selection.selected(root, merged) != merged.keys():
         raise ValueError("同期中に Git の管理対象が変わりました")
     pending = apply(root, incoming, values, merged)
@@ -235,7 +247,9 @@ def exchange(root, work, node, env):
     after, sources = collect(root, stamps)
     if after != {k: v for k, (v, _) in merged.items() if v is not None}:
         raise ValueError("同期中に資料が変更されました。再確認します")
-    publish = merged != remote and merged != prior.get("published", {})
+    published = prior.get("published", {})
+    withdrawn = published.keys() - merged.keys()
+    publish = merged != published and (merged != remote or withdrawn)
     if publish:
         for path in outgoing.iterdir():
             if path.name == "manifest":
@@ -253,7 +267,7 @@ def exchange(root, work, node, env):
     record = dict(node=node, peer=version, snapshot=snapshot, seq=seq,
                   manifest=digest(incoming / "manifest") if snapshot else None,
                   stamps={k: stamps[k] for k in after}, listing=listing, rows=rows,
-                  pending=conflicts + pending, entries=merged, published=prior.get("published", {}))
+                  pending=conflicts + pending, entries=merged, released=released, published=published)
     atomic(state, json.dumps(record).encode(), True)
     if publish:
         restic("backup", "--host", node, "--tag", TAG, "--tag", f"seq-{seq+1}", ".", cwd=outgoing)

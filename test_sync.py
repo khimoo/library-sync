@@ -97,3 +97,49 @@ class TwoPCs(unittest.TestCase):
             self.assertEqual((self.b / "図.png").read_text(), "Git")
             (self.b / ".gitignore").unlink()
             self.cli(self.b, fail=True)
+
+    def test_git_ownership_changes(self):
+        from unittest.mock import patch
+
+        def git(root, *args):
+            subprocess.run(["git", *args], cwd=root, check=True, stdout=subprocess.DEVNULL)
+
+        def write(root, text, *names):
+            for name in names:
+                (root / f"{name}.png").write_text(text)
+
+        def read(root):
+            return {p.stem: p.read_text() for p in root.glob("*.png")}
+
+        for root in (self.a, self.b):
+            git(root, "init", "-q", root.parent)
+            (root / ".gitignore").write_text("*\n")
+        names = ("edited", "both", "removed", "handed", "local")
+        with patch.dict(os.environ, LIBRARY_GIT_EXTENSIONS=".png"):
+            for text in ("v1", "v2"):
+                write(self.b, text, *names)
+                self.cli(self.b)
+            self.cli(self.a)
+
+            git(self.b, "add", "-f", *(f"{n}.png" for n in names if n != "local"))
+            git(self.a, "add", "-f", "handed.png")
+            (self.b / ".gitignore").write_text("*\nlocal.png\n")
+            write(self.b, "b", "edited", "both", "local")
+            write(self.a, "a", "both", "handed", "local")
+            self.cli(self.b)
+            self.cli(self.a)
+            self.cli(self.b)
+            outside = dict(edited="b", both="b", removed="v2", handed="v2", local="b")
+            self.assertEqual(read(self.b), outside)
+
+            git(self.a, "rm", "-qf", "--cached", "handed.png")
+            git(self.b, "rm", "-qf", "--cached", "edited.png", "both.png")
+            git(self.b, "rm", "-qf", "removed.png", "handed.png")
+            (self.b / ".gitignore").write_text("*\n")
+            self.cli(self.a)
+            held = self.cli(self.b, fail=True)
+            self.assertEqual({n for n in names if n in held}, {"both", "removed", "local"})
+            self.assertEqual(read(self.b), dict(edited="b", both="b", handed="a", local="b"))
+            held = self.cli(self.a, fail=True)
+            self.assertEqual({n for n in names if n in held}, {"both", "local"})
+            self.assertEqual(read(self.a), dict(edited="b", both="a", removed="v2", handed="a", local="a"))
